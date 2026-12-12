@@ -1,5 +1,5 @@
 // 오프라인용 앱 셸 캐시 (API 요청은 캐시하지 않음)
-const CACHE = 'ncs-tablet-202612121455';
+const CACHE = 'ncs-tablet-202612121507';
 const SHELL = [
   './', 'index.html', 'css/app.css', 'manifest.webmanifest', 'icon.svg',
   'js/app.js', 'js/theme.js', 'js/config.js', 'js/api.js', 'js/store.js', 'js/merge.js', 'js/engine.js', 'js/sets.js', 'js/ui.js', 'js/charts.js', 'js/ink.js', 'js/taxonomy.js',

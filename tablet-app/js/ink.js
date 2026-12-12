@@ -144,6 +144,13 @@ export function createInk(container, { qid, title = '필기' }) {
   const pointers = new Map(); let live = null; let gesture = null; let erase = null;
   const toWorld = (e) => { const r = canvas.getBoundingClientRect(); return [(e.clientX - r.left - view.x) / view.s, (e.clientY - r.top - view.y) / view.s]; };
   const fingerPans = () => tools.finger === 'pan' || (tools.finger === 'auto' && penSeen);
+  // 펜 옆 버튼(S펜 사이드 버튼 등 = 보조 버튼), 펜 뒤쪽 지우개, 마우스 오른쪽 버튼을 누른 채 그으면 지우개로 동작
+  const eraserButton = (e) => e.pointerType !== 'touch' && ((e.buttons & 2) !== 0 || (e.buttons & 32) !== 0 || e.button === 2 || e.button === 5);
+  function startErase(x, y, temp) {
+    erase = { removed: new Map(), added: new Map(), last: [x, y], temp };
+    if (temp) root.querySelectorAll('[data-tool]').forEach((b) => b.classList.toggle('on', b.dataset.tool === 'eraser'));
+    eraseAt(x, y);
+  }
 
   function startGesture() {
     const pts = [...pointers.values()];
@@ -156,7 +163,7 @@ export function createInk(container, { qid, title = '필기' }) {
   }
   function onDown(e) {
     if (e.pointerType === 'pen' && !penSeen) { penSeen = true; localStorage.setItem('ink-pen-seen', '1'); renderOpts(); }
-    canvas.setPointerCapture(e.pointerId);
+    try { canvas.setPointerCapture(e.pointerId); } catch { /* 이미 끝난 포인터 */ }
     pointers.set(e.pointerId, { x: e.clientX, y: e.clientY, type: e.pointerType });
     const touchCount = [...pointers.values()].filter((p) => p.type === 'touch').length;
     const isGesture = tools.tool === 'hand' || e.button === 1 || (e.pointerType === 'touch' && (fingerPans() || touchCount >= 2));
@@ -167,7 +174,8 @@ export function createInk(container, { qid, title = '필기' }) {
     if (gesture) return;
     const [x, y] = toWorld(e);
     const pr = e.pointerType === 'pen' ? (e.pressure || 0.5) : 0.5;
-    if (tools.tool === 'eraser') { erase = { removed: new Map(), added: new Map(), last: [x, y] }; eraseAt(x, y); }
+    if (eraserButton(e)) startErase(x, y, tools.tool !== 'eraser');
+    else if (tools.tool === 'eraser') startErase(x, y, false);
     else {
       const t = tools[tools.tool];
       live = { id: newId(), k: tools.tool, c: t.color, w: t.width, o: t.opacity, t: Date.now(), p: [round1(x), round1(y), round2(pr)] };
@@ -190,6 +198,8 @@ export function createInk(container, { qid, title = '필기' }) {
       }
       redraw(); return;
     }
+    // 긋는 도중에 옆 버튼을 누르면 그리던 획을 버리고 지우개로 전환
+    if (live && eraserButton(e)) { const [x0, y0] = toWorld(e); live = null; startErase(x0, y0, true); }
     const evs = e.getCoalescedEvents ? e.getCoalescedEvents() : [e];
     for (const ev of evs.length ? evs : [e]) {
       const [x, y] = toWorld(ev);
@@ -220,6 +230,7 @@ export function createInk(container, { qid, title = '필기' }) {
       for (const s of removedOrig) { note.s[s.id] = s; delete note.r[s.id]; }
       erase = null;
       commit({ add: added, remove: removedOrig });
+      updateBar(); // 옆 버튼으로 잠깐 지운 경우 원래 도구 표시로 복귀
     }
   }
   function eraseAt(x, y) {
