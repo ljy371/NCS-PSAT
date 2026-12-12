@@ -146,16 +146,25 @@ export function createInk(container, { qid, title = '필기' }) {
   const fingerPans = () => tools.finger === 'pan' || (tools.finger === 'auto' && penSeen);
   // 펜 옆 버튼(S펜 사이드 버튼 등 = 보조 버튼), 펜 뒤쪽 지우개, 마우스 오른쪽 버튼을 누른 채 그으면 지우개로 동작
   const eraserButton = (e) => e.pointerType !== 'touch' && ((e.buttons & 2) !== 0 || (e.buttons & 32) !== 0 || e.button === 2 || e.button === 5);
-  // 옆 버튼을 짧게 한 번 누르면(와콤 드라이버처럼 오른쪽 클릭으로 보내는 펜 포함) 지우개 ↔ 이전 도구 전환
-  let prevTool = tools.tool === 'eraser' ? 'pen' : tools.tool; let lastToggle = 0;
-  function toggleEraser() {
-    if (Date.now() - lastToggle < 400) return; lastToggle = Date.now();
-    if (tools.tool === 'eraser') tools.tool = prevTool || 'pen'; else { prevTool = tools.tool === 'hand' ? 'pen' : tools.tool; tools.tool = 'eraser'; }
-    saveTools(tools); renderOpts(); updateBar();
+  // 와콤 드라이버 등은 옆 버튼을 "누르는 순간 오른쪽 클릭 한 번"으로만 보내고, 긋는 동안 버튼 상태는 알려 주지 않는다.
+  // 그래서 그런 신호가 오면 지금 긋는 획(또는 곧 시작할 획) 하나를 지우개로 처리하고, 펜을 떼면 원래 도구로 돌아온다.
+  let armed = 0; let armTimer = null; let lastTempErase = 0;
+  const showEraser = () => root.querySelectorAll('[data-tool]').forEach((b) => b.classList.toggle('on', b.dataset.tool === 'eraser'));
+  function disarm() { armed = 0; clearTimeout(armTimer); if (!erase) updateBar(); }
+  function arm() {
+    if (erase && erase.temp && !erase.side) return; // 이미 버튼으로 지우는 중
+    if (live) { // 긋는 도중 신호: 그리던 획을 버리고 그 펜으로 계속 지우기
+      const p = live.p; const owner = live.owner; live = null;
+      startErase(p[p.length - 3], p[p.length - 2], true, owner);
+      for (let i = 0; i < p.length; i += 3) eraseAt(p[i], p[i + 1]);
+      redraw(); return;
+    }
+    armed = Date.now(); showEraser();
+    clearTimeout(armTimer); armTimer = setTimeout(disarm, 2500);
   }
-  function startErase(x, y, temp) {
-    erase = { removed: new Map(), added: new Map(), last: [x, y], temp, t0: Date.now(), dist: 0 };
-    if (temp) root.querySelectorAll('[data-tool]').forEach((b) => b.classList.toggle('on', b.dataset.tool === 'eraser'));
+  function startErase(x, y, temp, owner) {
+    erase = { removed: new Map(), added: new Map(), last: [x, y], temp, owner, t0: Date.now(), dist: 0 };
+    if (temp) showEraser();
     eraseAt(x, y);
   }
 
@@ -181,11 +190,17 @@ export function createInk(container, { qid, title = '필기' }) {
     if (gesture) return;
     const [x, y] = toWorld(e);
     const pr = e.pointerType === 'pen' ? (e.pressure || 0.5) : 0.5;
-    if (eraserButton(e)) { startErase(x, y, true); erase.side = (e.buttons & 2) !== 0 || e.button === 2; }
-    else if (tools.tool === 'eraser') startErase(x, y, false);
+    if (eraserButton(e)) {
+      if (live || (erase && erase.owner !== e.pointerId)) { arm(); e.preventDefault(); return; } // 다른 포인터로 들어온 버튼 신호
+      startErase(x, y, true, e.pointerId); erase.side = (e.buttons & 2) !== 0 || e.button === 2;
+    }
+    else if (erase) return; // 지우는 중에 들어온 다른 포인터는 무시
+    else if (armed) { armed = 0; clearTimeout(armTimer); startErase(x, y, true, e.pointerId); }
+    else if (tools.tool === 'eraser') startErase(x, y, false, e.pointerId);
     else {
+      if (live) return;
       const t = tools[tools.tool];
-      live = { id: newId(), k: tools.tool, c: t.color, w: t.width, o: t.opacity, t: Date.now(), p: [round1(x), round1(y), round2(pr)] };
+      live = { id: newId(), owner: e.pointerId, k: tools.tool, c: t.color, w: t.width, o: t.opacity, t: Date.now(), p: [round1(x), round1(y), round2(pr)] };
     }
     e.preventDefault();
   }
@@ -206,7 +221,9 @@ export function createInk(container, { qid, title = '필기' }) {
       redraw(); return;
     }
     // 긋는 도중에 옆 버튼을 누르면 그리던 획을 버리고 지우개로 전환
-    if (live && eraserButton(e)) { const [x0, y0] = toWorld(e); live = null; startErase(x0, y0, true); }
+    if (live && eraserButton(e)) arm();
+    const own = (erase && erase.owner === e.pointerId) || (live && live.owner === e.pointerId);
+    if (!own) return;
     const evs = e.getCoalescedEvents ? e.getCoalescedEvents() : [e];
     for (const ev of evs.length ? evs : [e]) {
       const [x, y] = toWorld(ev);
@@ -229,11 +246,12 @@ export function createInk(container, { qid, title = '필기' }) {
   function onUp(e) {
     pointers.delete(e.pointerId);
     if (gesture) { if (!pointers.size) gesture = null; else startGesture(); return; }
-    if (live) { const s = live; live = null; commit({ add: [s], remove: [] }); }
-    if (erase) {
-      if (erase.temp) lastTempErase = Date.now();
+    if (live && live.owner === e.pointerId) { const s = live; live = null; commit({ add: [s], remove: [] }); }
+    if (erase && erase.owner === e.pointerId) {
+      // 옆 버튼 신호가 "짧은 클릭"으로만 온 경우: 다음 획을 지우개로
       const tap = erase.side && Date.now() - erase.t0 < 350 && erase.dist < 6 && !erase.removed.size && !erase.added.size;
-      if (tap) { erase = null; toggleEraser(); return; }
+      if (tap) { erase = null; arm(); return; }
+      if (erase.temp) lastTempErase = Date.now();
       const removedOrig = [...erase.removed.values()].filter((s) => !erase.added.has(s.id));
       const added = [...erase.added.values()].filter((s) => note.s[s.id]);
       // 미리 적용했던 변경을 되돌린 뒤 하나의 작업으로 커밋 (실행 취소 단위)
@@ -334,9 +352,8 @@ export function createInk(container, { qid, title = '필기' }) {
   canvas.addEventListener('pointerup', onUp);
   canvas.addEventListener('pointercancel', onUp);
   canvas.addEventListener('wheel', onWheel, { passive: false });
-  // 펜 드라이버가 옆 버튼을 오른쪽 클릭(contextmenu)으로만 보내는 경우: 직전에 버튼으로 지운 게 아니면 전환
-  let lastTempErase = 0;
-  canvas.addEventListener('contextmenu', (e) => { e.preventDefault(); if (Date.now() - lastTempErase > 600) toggleEraser(); });
+  // 펜 드라이버가 옆 버튼을 오른쪽 클릭(contextmenu)으로만 보내는 경우: 직전에 지우기를 끝낸 게 아니면 지우개 준비
+  canvas.addEventListener('contextmenu', (e) => { e.preventDefault(); if (Date.now() - lastTempErase > 600) arm(); });
   const ro = new ResizeObserver(resize); ro.observe(stage);
   const onTheme = () => { theme = readTheme(); redraw(); };
   window.addEventListener('themechange', onTheme);
