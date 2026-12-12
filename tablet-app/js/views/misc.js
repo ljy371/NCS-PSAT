@@ -2,7 +2,7 @@
 import { api } from '../api.js';
 import { get, put, store, sync, exportData, importData, wipeAll } from '../store.js';
 import { logout, BACKUP_KEY, daysSinceBackup, updateSyncDot } from '../app.js';
-import { LOCAL_ONLY } from '../config.js';
+import { LOCAL_ONLY, BUILD } from '../config.js';
 import { showRecovery } from './auth.js';
 import { AREAS, GROUPS, TYPES, AREA } from '../taxonomy.js';
 import { $, esc, toast, confirmBox, dateTimeStr, download, secDur } from '../ui.js';
@@ -159,6 +159,7 @@ async function localCards() {
         <input type="file" id="restoreFile" accept="application/json,.json" class="hidden">
       </div>
       <p class="muted small">백업 파일은 다운로드(파일 앱) 폴더에 저장됩니다. 구글 드라이브·iCloud 등에 옮겨 두면 태블릿을 바꿔도 "백업에서 복원"으로 그대로 이어서 쓸 수 있습니다. 복원은 지금 기록을 지우지 않고 합칩니다.</p>
+      <p class="muted small">앱 버전 ${BUILD} · <a href="pen-test.html">펜 점검</a></p>
       <details class="danger-zone"><summary>모든 기록 지우기</summary><p class="small">이 태블릿의 학습 기록·필기·설정이 모두 삭제됩니다. 백업 파일이 없으면 되돌릴 수 없습니다.</p><button class="btn danger" id="wipeAll">모든 기록 삭제</button></details>
     </div>`;
 }
